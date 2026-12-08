@@ -163,6 +163,8 @@ export const APP_STRINGS: [string, string, string][] = [
   ['Share the adapter log', "Partager le journal de l'adaptateur", 'Compartir el registro del adaptador'],
   ['Adapter log', "Journal de l'adaptateur", 'Registro del adaptador'],
   ['Every command sent to the adapter and its answer, since the app started', "Chaque commande envoyée à l'adaptateur et sa réponse, depuis le démarrage de l'app", 'Cada comando enviado al adaptador y su respuesta, desde que se abrió la app'],
+  ['Last trip', 'Dernier trajet', 'Último trayecto'],
+  ['connection, app and phone events', "connexion, événements de l'app et du téléphone", 'conexión, eventos de la app y del teléfono'],
   ['Last trouble code read', 'Dernière lecture des codes défaut', 'Última lectura de códigos de avería'],
   ['None yet', 'Aucune pour le moment', 'Ninguna todavía'],
   ['Share', 'Partager', 'Compartir'],

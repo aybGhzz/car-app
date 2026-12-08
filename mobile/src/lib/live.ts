@@ -16,7 +16,8 @@ import { metres, simGps, startGps, stopGps } from './gps';
 import { vehicleSettings, settings } from './settings';
 import { savedAdapter, saveAdapter, type SavedAdapter } from './adapters';
 import { t as tr } from './i18n';
-import { batteryUnrestricted, onServiceAction, requestBatteryUnrestricted, startService, stopService, updateService } from '../../modules/vindici-service';
+import { tripLog, tripLogNote, tripLogActive, tripLogConnect, tripLogEnd, tripLogGps, tripLogPoll, tripLogStart, tripLogValues } from './tripLog';
+import { batteryUnrestricted, onServiceAction, onServiceEvent, requestBatteryUnrestricted, startService, stopService, updateService } from '../../modules/vindici-service';
 
 // Signals written to the trip log once a second (when the car supports them), for the trip charts.
 const LOG_KEYS = ['0D', '0C', '11', '04', '05', '0F', '5C', '5E', '10', '42', '0B', '2F', '06', '07', '08', '09'];
@@ -163,6 +164,7 @@ export async function connect(kind: ConnKind, deviceId?: string, name?: string, 
   S.vehicle = activeId();
   S.failed = null;
   S.mode = null;
+  tripLogConnect();
   setStatus('connecting', opts.auto && name ? tr('Connecting to') + ' ' + name + '…' : 'Connecting…');
   adapterLog('#', `connect ${kind}${deviceId ? ' ' + deviceId : ''}`);
   try {
@@ -220,7 +222,7 @@ export async function disconnect() {
   setStatus('idle', 'Disconnected');
   stopBackground();
   fakeGps = null;
-  closeLive();
+  closeLive(undefined, 'disconnected');
   S.trip = newTrip();
   try { await elm?.t.close(); } catch {}
 }
@@ -298,7 +300,7 @@ async function reconnect(g: number, lostAt: number) {
         gen++;
         link = null;
         S.attempt = 0;
-        closeLive(lostAt);
+        closeLive(lostAt, `adapter lost, no reconnection for ${Math.round((Date.now() - lostAt) / 60000)} min`);
         S.trip = newTrip();
         stopBackground();
         setStatus('error', 'Lost the adapter. The trip was saved.');
@@ -327,7 +329,9 @@ function askBatteryOnce() {
   kv.set('bg.batteryAsked', true);
   setTimeout(() => requestBatteryUnrestricted(), 1500);
 }
-onServiceAction?.(a => { if (a === 'disconnect') disconnect(); }); // the notification's Disconnect button
+onServiceAction?.(a => { if (a === 'disconnect') { tripLog('#', 'Disconnect pressed on the notification'); disconnect(); } }); // the notification's Disconnect button
+onServiceEvent?.(e => tripLog(e.startsWith('start failed') ? '!' : '#', 'service: ' + e)); // screen, Doze, start / stop (lib/tripLog.ts)
+tripLogValues(() => ['0D', '0C'].map(k => { const v = val(k); return v == null ? null : `${k} ${Math.round(v)}`; }).filter(Boolean).join(' · ') + ` · ${S.trip.dist.toFixed(2)} km`);
 
 let notifiedAt = 0;
 function notifyProgress() {
@@ -359,6 +363,7 @@ async function pollLoop(g: number) {
         });
         if ('skip' in r) break;
         lastOk = Date.now(); // it answered, even if with NO DATA
+        tripLogPoll();
         if ('text' in r) { // shown as text on All sensors, never logged
           if (r.text == null) { if ((fails[k] = (fails[k] || 0) + 1) >= 5) S.dead.add(k); continue; }
           fails[k] = 0;
@@ -387,7 +392,7 @@ async function pollLoop(g: number) {
 function autoEnd() {
   const min = settings().autoEndMin;
   if (!min || !S.trip.samples.length || Date.now() - S.lastActive < min * 60_000) return;
-  closeLive();
+  closeLive(undefined, `engine off or no answer for ${Math.round((Date.now() - S.lastActive) / 60000)} min (auto-end)`);
   S.trip = newTrip(LOG_KEYS.filter(k => isSupported(k)));
   S.dead.clear(); // signals that stopped answering with the engine off get another chance
   S.stats = {};
@@ -409,7 +414,10 @@ function setValue(k: string, v: number) {
   const h = (S.history[k] ??= []);
   h.push([t, v]);
   while (h.length && h[0][0] < t - 120) h.shift();
-  if ((k === '0C' || k === '0D') && v > 0) S.lastActive = Date.now();
+  if ((k === '0C' || k === '0D') && v > 0) {
+    S.lastActive = Date.now();
+    if (!tripLogActive() && S.kind !== 'sim') tripLogStart(`Car: ${carLabel() || S.vehicle} · adapter ${S.elm?.version ?? ''} · ${S.elm?.protocolName ?? ''} · live module ${S.ecu ?? 'any'}`);
+  }
   if (k === '0D') tripUpdate(v, t);
   if (k === 'A6' && S.kind !== 'sim') setOdometer(v, 'car', S.vehicle); // the simulator's mileage is not the car's
   checkSignal(k, v, S.vehicle, meta(k));
@@ -429,8 +437,12 @@ function saveLive() {
   if (S.kind === 'sim') return;
   kv.set('liveTrip', { trip: S.trip, vehicle: S.vehicle, at: savedAt });
 }
-function closeLive(end?: number) {
-  if (S.kind !== 'sim') finishTrip(S.trip, S.vehicle, end); // simulated drives are never saved to a real car
+function closeLive(end?: number, why = 'saved') {
+  if (S.kind !== 'sim') {
+    const T = S.trip, kept = T.samples.length > 5 && T.dist > 0.05; // finishTrip drops shorter ones
+    finishTrip(T, S.vehicle, end); // simulated drives are never saved to a real car
+    tripLogEnd(`${why} · ${T.samples.length} samples, ${T.dist.toFixed(2)} km, ${T.path.length} GPS points · ${kept ? 'trip saved' : 'too short, not saved'}`);
+  }
   kv.remove('liveTrip');
   savedAt = 0;
 }
@@ -438,6 +450,7 @@ export function recoverTrip() {
   const saved = kv.get<{ trip: LiveTrip; vehicle: string; at: number } | null>('liveTrip', null);
   if (!saved || S.status === 'connected') return;
   finishTrip(saved.trip, saved.vehicle, saved.at);
+  tripLogNote(`app restarted: the trip was cut short (app closed or killed during the drive) and recovered with ${saved.trip.samples.length} samples, ${saved.trip.dist.toFixed(2)} km`);
   kv.remove('liveTrip');
 }
 
@@ -465,6 +478,7 @@ function tripUpdate(speed: number, t: number) {
 
 // Keeps a GPS point when the car has moved at least 15 m since the last one.
 function addFix(lat: number, lng: number) {
+  if (!fakeGps) tripLogGps();
   const p = S.trip.path, prev = p[p.length - 1];
   if (!prev || metres(prev, [lat, lng]) >= 15) p.push([lat, lng]);
 }

@@ -3,6 +3,7 @@
 // saved on the phone, so it is still there after the app restarts. Both can be shared from the app.
 import { Platform, Share } from 'react-native';
 import { kv } from './store';
+import { tripLogAdapter } from './tripLog';
 
 const MAX = 5000;
 const lines: string[] = [];
@@ -22,6 +23,7 @@ export function adapterLog(dir: string, text: string) {
     lines.shift();
     if (mark != null) { if (mark > 0) mark--; else dropped++; }
   }
+  tripLogAdapter(dir, text); // the last trip's log on the phone (lib/tripLog.ts)
 }
 
 export function startDiagLog(what: string) {
