@@ -25,7 +25,7 @@ class VindiciServiceModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("VindiciService")
-    Events("onLocation", "onAction")
+    Events("onLocation", "onAction", "onService")
 
     OnCreate { RecordingService.listener = { name, body -> sendEvent(name, body) } }
     OnDestroy { RecordingService.listener = null }

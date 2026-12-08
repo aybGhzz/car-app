@@ -21,6 +21,7 @@ import Constants from 'expo-constants';
 import * as Application from 'expo-application';
 import { useLive } from '../lib/live';
 import { lastDiagLog, shareAdapterLog } from '../lib/adapterLog';
+import { lastTripLogAt, shareTripLog } from '../lib/tripLog';
 import { BackgroundCheck } from '../components/BackgroundCheck';
 import { forgetAdapter, useSavedAdapter } from '../lib/adapters';
 
@@ -212,6 +213,7 @@ function About() {
   const val = (v: string) => <Text className="max-w-[60%] text-right font-semibold text-text" numberOfLines={2}>{v}</Text>;
   const elm = S.status === 'connected' ? (S as any).elm : null;
   const diag = lastDiagLog();
+  const tripAt = lastTripLogAt();
   return (
     <>
       <Card className="py-1">
@@ -225,6 +227,9 @@ function About() {
       <Card className="mt-2.5 py-1">
         <Row label="Adapter log" sub="Every command sent to the adapter and its answer, since the app started">
           <Button title="Share" onPress={() => shareAdapterLog('all').catch(() => {})} />
+        </Row>
+        <Row label="Last trip" sub={tripAt ? `${fmtDate(tripAt)}, ${fmtTime(tripAt)} · ${t('connection, app and phone events')}` : t('None yet')}>
+          <Button title="Share" disabled={!tripAt} onPress={() => shareTripLog().catch(() => {})} />
         </Row>
         <Row label="Last trouble code read" sub={diag ? `${fmtDate(diag.at)}, ${fmtTime(diag.at)}` : t('None yet')} last>
           <Button title="Share" disabled={!diag} onPress={() => shareAdapterLog('diag').catch(() => {})} />

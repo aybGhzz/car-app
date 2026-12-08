@@ -39,6 +39,8 @@ export const serviceRunning = () => { try { return !!N?.isRunning(); } catch { r
 
 export const onServiceGps = (f: (lat: number, lng: number) => void) => N?.addListener('onLocation', e => f(e.lat, e.lng));
 export const onServiceAction = (f: (action: string) => void) => N?.addListener('onAction', e => f(e.action));
+// What happens around the recording service: screen on / off, Doze, power saving, service start, failure, stop.
+export const onServiceEvent = (f: (event: string) => void) => N?.addListener('onService', e => f(String(e.event)));
 
 // ---- Settings > Background check (null = unknown, e.g. on the web) ----
 const call = <T,>(f: () => T): T | null => { try { return N ? f() : null; } catch { return null; } };
