@@ -10,7 +10,8 @@
 import { kv, useStored } from './store';
 import { supabase } from './supabase';
 import { currentUser } from './auth';
-import { serviceKey, withStats, type Fuel, type Odometer, type ServiceItem, type Trip, type Vehicle } from './garage';
+import { serviceKey, withStats, type Fuel, type Odometer, type Papers, type ServiceItem, type Trip, type Vehicle } from './garage';
+import { uploadPendingPhotos } from './docPhotos';
 
 export type SyncState = { at: number | null; busy: boolean; error: string | null };
 const IDLE: SyncState = { at: null, busy: false, error: null };
@@ -36,9 +37,29 @@ function vehicleRow(v: Vehicle, user: string) {
     fuel_price: price,
     ins_company: v.insCompany, ins_policy: v.policy, ins_phone: v.insPhone, ins_start: date(v.insStart), ins_expiry: date(v.insExpiry),
     vt_last: date(v.vtLast), vt_next: date(v.vtNext), vt_result: v.vtResult, vt_center: v.vtCenter,
+    papers: v.papers ? accountPapers(v.papers) : null,
     updated_at: new Date().toISOString(), deleted_at: null,
   };
 }
+// Photo file paths on this phone mean nothing to other phones: the account keeps only the uploaded ones' storage paths.
+const accountPapers = (p: Papers): Papers => ({
+  ...p, photos: Object.fromEntries(Object.entries(p.photos ?? {}).map(([k, l]) => [k, l.filter(x => x.path).map(x => ({ id: x.id, path: x.path }))])),
+});
+// Papers from the account, keeping this phone's copy of each photo (and photos taken here, not uploaded yet).
+function papersFrom(remote: unknown, local?: Papers): Papers | undefined {
+  const r = (typeof remote === 'string' ? JSON.parse(remote) : remote) as Papers | null;
+  if (!r) return local;
+  const mine = new Map(Object.values(local?.photos ?? {}).flat().map(x => [x.id, x]));
+  const photos: Papers['photos'] = {};
+  for (const [k, l] of Object.entries(r.photos ?? {})) photos[k] = l.map(x => ({ ...x, uri: mine.get(x.id)?.uri }));
+  for (const [k, l] of Object.entries(local?.photos ?? {})) for (const x of l) if (!x.path) (photos[k] ??= []).push(x);
+  return { ...r, photos };
+}
+// JSON with sorted keys, so the same papers always compare equal whatever order the database returns the keys in.
+const canon = (v: any): string =>
+  v == null ? 'null' : Array.isArray(v) ? `[${v.map(canon).join(',')}]` : typeof v === 'object'
+    ? `{${Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',')}}` : JSON.stringify(v);
+
 // The account's car over the phone's: fields left empty in the account keep the phone's value.
 function vehicleFrom(r: any, local?: Vehicle): Vehicle {
   const pick = (remote: unknown, mine: string | undefined) => (remote == null || remote === '' ? mine ?? '' : String(remote));
@@ -49,25 +70,31 @@ function vehicleFrom(r: any, local?: Vehicle): Vehicle {
     insCompany: pick(r.ins_company, local?.insCompany), policy: pick(r.ins_policy, local?.policy), insPhone: pick(r.ins_phone, local?.insPhone),
     insStart: pick(r.ins_start, local?.insStart), insExpiry: pick(r.ins_expiry, local?.insExpiry),
     vtLast: pick(r.vt_last, local?.vtLast), vtNext: pick(r.vt_next, local?.vtNext), vtResult: pick(r.vt_result, local?.vtResult), vtCenter: pick(r.vt_center, local?.vtCenter),
+    papers: papersFrom(r.papers, local?.papers),
   };
 }
 
 // A car's synced fields in one comparable shape (numbers as numbers, dates as ms, empty text as null).
 type Row = Record<string, any>;
 const FIELDS = ['make', 'model', 'year', 'plate', 'vin', 'engine', 'fuel', 'gearbox', 'note', 'odometer_km', 'odometer_source', 'odometer_at',
-  'fuel_price', 'ins_company', 'ins_policy', 'ins_phone', 'ins_start', 'ins_expiry', 'vt_last', 'vt_next', 'vt_result', 'vt_center'];
+  'fuel_price', 'ins_company', 'ins_policy', 'ins_phone', 'ins_start', 'ins_expiry', 'vt_last', 'vt_next', 'vt_result', 'vt_center', 'papers'];
 const NUM = new Set(['odometer_km', 'fuel_price']);
 function norm(r: Row): Row {
   const o: Row = {};
   for (const f of FIELDS) {
     const v = r[f];
-    o[f] = v == null || v === '' ? null : f === 'odometer_at' ? (typeof v === 'number' ? v : Date.parse(v) || null) : NUM.has(f) ? Number(v) : String(v);
+    o[f] = v == null || v === '' ? null : f === 'papers' ? (typeof v === 'string' ? v : canon(v)) : f === 'odometer_at' ? (typeof v === 'number' ? v : Date.parse(v) || null) : NUM.has(f) ? Number(v) : String(v);
   }
   return o;
 }
 // the account's copy of each car at the last sync, to tell which fields were edited on this phone since
 const bases = () => kv.get<Record<string, Row>>('sync.base', {});
-const toDb = (o: Row) => ({ ...o, odometer_at: o.odometer_at != null ? new Date(o.odometer_at).toISOString() : o.odometer_at });
+const toDb = (o: Row) => {
+  const r: Row = { ...o };
+  if ('odometer_at' in o) r.odometer_at = o.odometer_at != null ? new Date(o.odometer_at).toISOString() : o.odometer_at;
+  if ('papers' in o) r.papers = o.papers != null ? JSON.parse(o.papers) : null;
+  return r;
+};
 
 const TRIP_COLS = 'id,local_id,source,vehicle_id,started_at,ended_at,distance_km,duration_s,moving_s,avg_speed_kmh,max_speed_kmh,fuel_l,'
   + 'city_pct,road_pct,highway_pct,start_lat,start_lng,end_lat,end_lng,start_place,end_place,car,'
@@ -261,6 +288,7 @@ export function syncNow(): Promise<void> {
     setState({ busy: true, error: null });
     try {
       await pull(user);
+      await uploadPendingPhotos().catch(() => {}); // before the cars, so the account gets the photos' paths
       await pushOwnership(user);
       await pushTrips(user);
       setState({ busy: false, at: Date.now(), error: null });

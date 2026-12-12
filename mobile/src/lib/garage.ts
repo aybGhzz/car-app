@@ -262,6 +262,27 @@ export type Vehicle = {
   id: string; make: string; model: string; year: string; plate: string; engine: string; fuel: Fuel; gearbox: string; note: string; vin: string;
   insCompany: string; policy: string; insPhone: string; insStart: string; insExpiry: string;
   vtLast: string; vtNext: string; vtResult: string; vtCenter: string;
+  papers?: Papers; // vignette, fields and documents added by the user, photo list (one JSON column in the account)
+};
+// A field the user added: a name and a value, both free text.
+export type DocField = { id: string; label: string; value: string };
+export type CarDoc = { id: string; name: string; fields: DocField[] };
+// A photo of a document: `path` in the account's storage once uploaded, `uri` on the phone that took it.
+export type DocPhoto = { id: string; path?: string; uri?: string };
+export type Vignette = { year: string; amount: string; paidOn: string; validUntil: string; receipt: string };
+// extra and photos are keyed by document: 'insurance', 'vt', 'vignette' or the id of a document the user added
+export type Papers = { vignette: Vignette; extra: Record<string, DocField[]>; docs: CarDoc[]; photos: Record<string, DocPhoto[]> };
+export const MAX_DOC_PHOTOS = 2;
+export const BLANK_VIGNETTE: Vignette = { year: '', amount: '', paidOn: '', validUntil: '', receipt: '' };
+export const papersOf = (v: Pick<Vehicle, 'papers'>): Papers => ({
+  vignette: { ...BLANK_VIGNETTE, ...v.papers?.vignette }, extra: v.papers?.extra ?? {}, docs: v.papers?.docs ?? [], photos: v.papers?.photos ?? {},
+});
+// The vignette (taxe annuelle) is paid for a calendar year: valid until 31 December unless another date is entered.
+export const vignetteEnd = (g: Vignette) => g.validUntil || (/^\d{4}$/.test(g.year.trim()) ? g.year.trim() + '-12-31' : '');
+export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+export const updatePapers = (id: string, f: (p: Papers) => Papers) => {
+  const v = vehicleById(id);
+  if (v) saveVehicle({ ...v, papers: f(papersOf(v)) });
 };
 export const FUELS: [Fuel, string][] = [['petrol', 'Petrol'], ['diesel', 'Diesel'], ['hybrid', 'Hybrid'], ['electric', 'Electric'], ['lpg', 'LPG']];
 const DEFAULT_FUEL_PRICE: Record<Fuel, number> = { petrol: 14.5, diesel: 12.9, hybrid: 14.5, electric: 0, lpg: 7 }; // MAD/L, examples
