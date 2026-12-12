@@ -2,7 +2,7 @@
   "expo": {
     "name": "Vindici",
     "slug": "vindici",
-    "version": "1.1.10",
+    "version": "1.1.11",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -67,6 +67,14 @@
           "locationWhenInUsePermission": "Records the route of your trips.",
           "isAndroidBackgroundLocationEnabled": false,
           "isAndroidForegroundServiceEnabled": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Takes photos of your car papers.",
+          "photosPermission": "Adds photos of your car papers from the gallery.",
+          "microphonePermission": false
         }
       ],
       "@react-native-google-signin/google-signin",
